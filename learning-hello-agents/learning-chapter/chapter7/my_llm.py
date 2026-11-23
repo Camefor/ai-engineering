@@ -1,9 +1,8 @@
-# my_llm.py
+﻿# my_llm.py
 # 支持多提供商： 继承HelloAgentsLLM 类 扩展功能
 
 import os
 from typing import Optional
-from openai import OpenAI
 from hello_agents import HelloAgentsLLM # pip install "hello-agents==1.0.1"
 
 
@@ -13,30 +12,27 @@ class MyLLM(HelloAgentsLLM):
             model:Optional[str] = None,
             api_key:Optional[str] = None,
             base_url:Optional[str] = None,
-            provider:Optional[str] = "auto",
+            provider:Optional[str] = None,
             **kwargs
     ):
         # 检查provider是否为我们想处理的 
         if provider == "本地模型": # 只是示例
-            print("正在使用自定义的 ModelScope Provider")
-            self.provider = provider
+            print(f"正在使用自定义的 {provider} Provider")
 
             # 解析凭证
-            self.api_key = api_key or os.getenv("LOCAL_LLM_API_KEY") #故意定义一个不同的key
-            self.base_url = base_url or "unknow"
+            api_key = api_key or os.getenv("LOCAL_LLM_API_KEY") #故意定义一个不同的key
+            base_url = base_url or os.getenv("LLM_BASE_URL")
 
             # 验证凭证是否存在
-            if not self.api_key:
-                raise ValueError(f"{provider} API key not found. Please set MODELSCOPE_API_KEY environment variable.")
+            if not api_key:
+                raise ValueError(f"{provider} API key not found. Please set API_KEY environment variable.")
 
             # 设置默认模型和其他参数
-            self.model = model or os.getenv("LLM_MODEL_ID") or "Qwen/Qwen2.5-VL-72B-Instruct"
-            self.temperature = kwargs.get('temperature', 0.7)
-            self.max_tokens = kwargs.get('max_tokens')
-            self.timeout = kwargs.get('timeout', 60)
+            model = model or os.getenv("LLM_MODEL_ID") or "Qwen/Qwen2.5-VL-72B-Instruct"
 
-            # 使用获取的参数创建OpenAI 客户端
-            self._client = OpenAI(api_key=self.api_key,base_url=self.base_url,timeout=self.timeout)
+            # 本地模型走 OpenAI 兼容协议，交由父类初始化 adapter 并处理流式调用
+            super().__init__(model=model, api_key=api_key, base_url=base_url, provider="openai", **kwargs)
+            self.provider = provider
 
 
         else:
