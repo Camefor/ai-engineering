@@ -1,7 +1,4 @@
-"""
-消息系统：
-定义了框架内统一的消息格式，确保了智能体与模型之间信息传递的标准化。
-"""
+"""消息系统"""
 
 from typing import Optional, Dict, Any, Literal
 from datetime import datetime

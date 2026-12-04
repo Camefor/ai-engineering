@@ -8,17 +8,8 @@ from .exceptions import HelloAgentsException
 
 # 支持的LLM提供商
 SUPPORTED_PROVIDERS = Literal[
-    "openai",
-    "deepseek",
-    "qwen",
-    "modelscope",
-    "kimi",
-    "zhipu",
-    "ollama",
-    "vllm",
-    "local",
-    "auto",
-    "custom",
+    "openai", "deepseek", "qwen", "modelscope",
+    "kimi", "zhipu", "ollama", "vllm", "local", "auto"
 ]
 
 class HelloAgentsLLM:
@@ -65,16 +56,10 @@ class HelloAgentsLLM:
         self.kwargs = kwargs
 
         # 自动检测provider或使用指定的provider
-        requested_provider = (provider or "").lower() if provider else None
         self.provider = provider or self._auto_detect_provider(api_key, base_url)
 
-        if requested_provider == "custom":
-            self.provider = "custom"
-            self.api_key = api_key or os.getenv("LLM_API_KEY")
-            self.base_url = base_url or os.getenv("LLM_BASE_URL")
-        else:
-            # 根据provider确定API密钥和base_url
-            self.api_key, self.base_url = self._resolve_credentials(api_key, base_url)
+        # 根据provider确定API密钥和base_url
+        self.api_key, self.base_url = self._resolve_credentials(api_key, base_url)
 
         # 验证必要参数
         if not self.model:
@@ -91,15 +76,9 @@ class HelloAgentsLLM:
 
         检测逻辑：
         1. 优先检查特定提供商的环境变量
-            最高优先级：检查特定服务商的环境变量 这是最直接、最可靠的判断依据。框架会依次检查 MODELSCOPE_API_KEY, OPENAI_API_KEY, ZHIPU_API_KEY 等环境变量是否存在。一旦发现任何一个，就会立即确定对应的服务商。
         2. 根据API密钥格式判断
-            次高优先级：根据 base_url 进行判断 如果用户没有设置特定服务商的密钥，但设置了通用的 LLM_BASE_URL，框架会转而解析这个 URL。
         3. 根据base_url判断
-            域名匹配：通过检查 URL 中是否包含 "api-inference.modelscope.cn", "api.openai.com" 等特征字符串来识别云服务商。
-            端口匹配：通过检查 URL 中是否包含 :11434 (Ollama), :8000 (VLLM) 等本地服务的标准端口来识别本地部署方案。
         4. 默认返回通用配置
-            辅助判断：分析 API 密钥的格式 在某些情况下，如果上述两种方式都无法确定，框架会尝试分析通用环境变量 LLM_API_KEY 的格式。例如，某些服务商的 API 密钥有固定的前缀或独特的编码格式。不过，由于这种方式可能存在模糊性（例如多个服务商的密钥格式相似），因此它的优先级较低，仅作为辅助手段。
-        
         """
         # 1. 检查特定提供商的环境变量
         if os.getenv("OPENAI_API_KEY"):
@@ -178,11 +157,7 @@ class HelloAgentsLLM:
         return "auto"
 
     def _resolve_credentials(self, api_key: Optional[str], base_url: Optional[str]) -> tuple[str, str]:
-        """
-        根据provider解析API密钥和base_url
-        根据推断结果完成具体的参数配置
-        接手处理服务商的差异化配置。它会根据 provider 的值，去主动查找对应的环境变量，并为其设置默认的 base_url
-        """
+        """根据provider解析API密钥和base_url"""
         if self.provider == "openai":
             resolved_api_key = api_key or os.getenv("OPENAI_API_KEY") or os.getenv("LLM_API_KEY")
             resolved_base_url = base_url or os.getenv("LLM_BASE_URL") or "https://api.openai.com/v1"
@@ -228,11 +203,6 @@ class HelloAgentsLLM:
             resolved_base_url = base_url or os.getenv("LLM_BASE_URL") or "http://localhost:8000/v1"
             return resolved_api_key, resolved_base_url
 
-        elif self.provider == "custom":
-            resolved_api_key = api_key or os.getenv("LLM_API_KEY")
-            resolved_base_url = base_url or os.getenv("LLM_BASE_URL")
-            return resolved_api_key, resolved_base_url
-
         else:
             # auto或其他情况：使用通用配置，支持任何OpenAI兼容的服务
             resolved_api_key = api_key or os.getenv("LLM_API_KEY")
@@ -267,8 +237,6 @@ class HelloAgentsLLM:
             return "meta-llama/Llama-2-7b-chat-hf"  # vLLM常用模型
         elif self.provider == "local":
             return "local-model"  # 本地模型占位符
-        elif self.provider == "custom":
-            return self.model or "gpt-3.5-turbo"
         else:
             # auto或其他情况：根据base_url智能推断默认模型
             base_url = os.getenv("LLM_BASE_URL", "")

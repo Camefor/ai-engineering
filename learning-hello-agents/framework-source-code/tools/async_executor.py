@@ -2,7 +2,7 @@
 
 import asyncio
 import concurrent.futures
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Callable, Optional
 from .registry import ToolRegistry
 
 
