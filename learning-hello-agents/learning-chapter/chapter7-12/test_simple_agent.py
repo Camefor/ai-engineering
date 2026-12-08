@@ -1,7 +1,6 @@
-# test_simple_agent.py
+﻿# test_simple_agent.py
 from dotenv import load_dotenv
-from hello_agents import HelloAgentsLLM, ToolRegistry
-from hello_agents.tools import CalculatorTool
+from fork_hello_agents import HelloAgentsLLM, ToolRegistry
 from my_simple_agent import MySimpleAgent
 
 # 加载环境变量

@@ -3,7 +3,7 @@
 
 import os
 from typing import Optional
-from hello_agents import HelloAgentsLLM # pip install "hello-agents==1.0.1"
+from fork_hello_agents import HelloAgentsLLM  # 使用本地 fork 版框架，不再依赖 pip 包
 
 
 class MyLLM(HelloAgentsLLM):

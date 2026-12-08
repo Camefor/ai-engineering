@@ -305,20 +305,29 @@ class HelloAgentsLLM:
         """
         print(f"🧠 正在调用 {self.model} 模型...")
         try:
-            response = self._client.chat.completions.create(
-                model=self.model,
-                messages=messages,
-                temperature=temperature if temperature is not None else self.temperature,
-                max_tokens=self.max_tokens,
-                stream=True,
-            )
+            # max_tokens 未显式设置时必须省略该字段：SDK 会把 None 序列化成 null，
+            # 部分 OpenAI 兼容网关（如本地代理）校验严格，收到 null 会直接返回 400。
+            request_params = {
+                "model": self.model,
+                "messages": messages,
+                "temperature": temperature if temperature is not None else self.temperature,
+                "stream": True,
+            }
+            if self.max_tokens is not None:
+                request_params["max_tokens"] = self.max_tokens
+
+            response = self._client.chat.completions.create(**request_params)
 
             # 处理流式响应
             print("✅ 大语言模型响应成功:")
             for chunk in response:
-                content = chunk.choices[0].delta.content or ""
+                # 部分 OpenAI 兼容网关会在流末尾发送 choices 为空的帧（如 usage 统计），跳过
+                if not chunk.choices:
+                    continue
+                delta = chunk.choices[0].delta
+                content = (delta.content if delta else None) or ""
                 if content:
-                    print(content, end="", flush=True)
+                    # 只负责产出片段，展示交给调用方（库内部再打印会导致调用方重复输出）
                     yield content
             print()  # 在流式输出结束后换行
 
@@ -332,13 +341,20 @@ class HelloAgentsLLM:
         适用于不需要流式输出的场景。
         """
         try:
-            response = self._client.chat.completions.create(
-                model=self.model,
-                messages=messages,
-                temperature=kwargs.get('temperature', self.temperature),
-                max_tokens=kwargs.get('max_tokens', self.max_tokens),
-                **{k: v for k, v in kwargs.items() if k not in ['temperature', 'max_tokens']}
+            # 与 think 相同：max_tokens 为 None 时省略该字段，避免严格网关报 400
+            max_tokens = kwargs.get('max_tokens', self.max_tokens)
+            request_params = {
+                "model": self.model,
+                "messages": messages,
+                "temperature": kwargs.get('temperature', self.temperature),
+            }
+            if max_tokens is not None:
+                request_params["max_tokens"] = max_tokens
+            request_params.update(
+                {k: v for k, v in kwargs.items() if k not in ['temperature', 'max_tokens']}
             )
+
+            response = self._client.chat.completions.create(**request_params)
             return response.choices[0].message.content
         except Exception as e:
             raise HelloAgentsException(f"LLM调用失败: {str(e)}")
