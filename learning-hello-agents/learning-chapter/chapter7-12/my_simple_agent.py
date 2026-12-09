@@ -149,7 +149,7 @@ class MySimpleAgent(SimpleAgent):
 
         try:
             # 智能参数解析
-            if tool_name == 'calculator':
+            if tool_name == 'my_calculator':
                 # 计算器工具直接传入表达式
                 result = self.tool_registry.execute_tool(tool_name, parameters)
             else:

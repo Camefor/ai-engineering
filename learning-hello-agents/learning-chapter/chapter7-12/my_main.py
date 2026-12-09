@@ -6,7 +6,7 @@ from my_llm import MyLLM
 load_dotenv()
 
 # 实例化我们重写的客户端，并指定provider
-provider="本地模型"
+provider="自定义提供商"
 llm = MyLLM(provider=provider)
 
 messages = [{"role":"user","content":"你好，请介绍一下你自己。"}]

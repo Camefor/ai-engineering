@@ -16,7 +16,7 @@ class MyLLM(HelloAgentsLLM):
             **kwargs
     ):
         # 检查provider是否为我们想处理的 
-        if provider == "本地模型": # 只是示例
+        if provider == "自定义提供商": # 只是示例
             print(f"正在使用自定义的 {provider} Provider")
 
             # 解析凭证
@@ -36,6 +36,6 @@ class MyLLM(HelloAgentsLLM):
 
 
         else:
-            # 如果不是 modelscope, 则完全使用父类的原始逻辑来处理
+            # 如果不是自定义提供商，则完全使用父类的原始逻辑来处理
             super().__init__(model=model, api_key=api_key, base_url=base_url, provider=provider, **kwargs)
 
