@@ -1,13 +1,16 @@
 ﻿# test_simple_agent.py
 from dotenv import load_dotenv
 from fork_hello_agents import HelloAgentsLLM, ToolRegistry
+from my_llm import MyLLM
 from my_simple_agent import MySimpleAgent
 
 # 加载环境变量
 load_dotenv()
 
 # 创建LLM实例
-llm = HelloAgentsLLM()
+# 用 MyLLM 的"本地模型"配置：无参 HelloAgentsLLM() 会把 DASHSCOPE_API_KEY
+# 和通用 LLM_BASE_URL（内网网关）错配，导致 401
+llm = MyLLM(provider="custom")
 
 # 测试1：基础对话Agent（无工具）
 print("===测试1：基础对话 ===")
