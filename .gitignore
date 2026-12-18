@@ -1,3 +1,4 @@
 *.pyc
 .venv/
 .ov_cache/
+learning-hello-agents/framework-source-code/memory_data/memory.db
