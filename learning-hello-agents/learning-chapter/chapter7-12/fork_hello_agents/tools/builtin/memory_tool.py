@@ -11,7 +11,9 @@ from typing import Dict, Any, List, Optional
 from datetime import datetime
 
 from ..base import Tool, ToolParameter, tool_action
-from ...memory import MemoryManager, MemoryConfig #MemoryTool专注于用户接口和参数处理，而MemoryManager则负责核心的记忆管理逻辑。
+
+#MemoryTool专注于用户接口和参数处理，而MemoryManager则负责核心的记忆管理逻辑。
+from ...memory import MemoryManager, MemoryConfig 
 
 class MemoryTool(Tool):
     """记忆工具
