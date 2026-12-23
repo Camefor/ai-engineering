@@ -65,6 +65,127 @@ class WorkingMemory(BaseMemory):
 
         return memory_item.id
 
+    def retrieve(self, query: str, limit: int = 5, user_id: str = None, **kwargs) -> list[MemoryItem]:
+        """检索工作记忆 - 混合语义向量检索和关键词匹配"""
+
+        # 过期清理
+        self._expire_old_memories()
+        if not self.memories:
+            return []
+
+        # 过滤已遗忘的记忆
+        active_memories = [m for m in self.memories if not m.metadata.gt("forgotten", False)]
+
+        # 按用户ID过滤（如果提供）
+        filtered_memories = active_memories
+        if user_id:
+            filtered_memories = [m for m in active_memories if m.user_id == user_id] # C#的 Linq,先 where 再 tolist
+
+        if not filtered_memories:
+            return []
+
+        # 第一阶段负责计算文本相似度 开始:
+
+        # 尝试语义向量检索（如果有嵌入模型）
+        vector_scores = {}
+        try:
+            # 简单的语义相似度计算（使用TF-IDF或其他轻量级方法）
+            from sklearn.feature_extraction.text import TfidfVectorizer
+            from sklearn.metrics.pairwise import cosine_similarity
+            import numpy as np
+
+            # 准备文档
+            documents = [query] + [m.content for m in filtered_memories] # C# 的 filteredMemories.Select(m => m.Content).ToList();
+            # [query] +  是列表元素拼接
+
+            # query 放在第一位 
+            # 后面会通过索引 [0] 取出查询向量，其余位置就是记忆向量。
+#             [
+#     "谁喜欢钓鱼？", #query 查询语句
+#     "王二喜欢钓鱼，经常去海边钓鱼",  # 存储的记忆 记忆向量。
+#     "张三喜欢编写 C# 程序"    # 存储的记忆 记忆向量。
+# ]
+
+
+            # TF-IDF 向量化
+            # 将要查询的文本转换为数字向量
+            # TF-IDF（Term Frequency-Inverse Document Frequency），中文叫词频-逆文档频率。
+            # 它的基本思想是：
+            # - 一个词在某篇文档中出现得越频繁，通常越重要。
+            # - 一个词在所有文档中出现得越普遍，区分能力通常越弱。
+            # - 一个词在某篇文档中频繁出现，但在其他文档中较少出现，它的权重就可能比较高。
+            vectorizer = TfidfVectorizer(stop_words=None, lowercase=True)
+            tfidf_matrix = vectorizer.fit_transform(documents)
+
+            # 计算相似度
+            query_vector = tfidf_matrix[0:1] # 索引 [0]提取查询向量
+            doc_vectors = tfidf_matrix[1:] # 索引 [1] 到末尾 提取记忆向量
+            # 计算余弦相似度
+            similarities = cosine_similarity(query_vector, doc_vectors).flatten() # flatten展平成一维数组
+
+            # 存储向量分数
+            # 将相似度保存到字典 vector_scores
+            for i, memory in enumerate(filtered_memories):
+                vector_scores[memory.id] = similarities[i]
+
+        except Exception as e:
+            # 如果向量检索失败， 回退到关键词匹配
+            vector_scores = {}
+
+        # 第一阶段负责计算文本相似度 结束：
+
+        # 第二阶段 综合评分、排序、筛选，最终返回最相关的记忆。 
+        # 就是将多种因素结合起来，判断哪些记忆最值得返回
+        # 一个简化版的 混合检索（Hybrid Search）+ 时间衰减 + 重要性加权。
+
+        # 计算最终分数
+        query_lower = query.lower()
+        scored_memories = []
+
+        for memory in filtered_memories:
+            content_lower = memory.content.lower()
+
+            # 获取向量分数（如果有）
+            vector_score = vector_scores.get(memory.id, 0.0)
+
+            # 关键词匹配分数
+            keyword_score = 0.0
+            if query_lower in content_lower: #用户的完整查询内容是否直接包含在记忆文本中。
+                keyword_score = len(query_lower) / len(content_lower) # 根据查询长度与记忆长度计算匹配分数。
+            else:
+                # 分词匹配
+                query_words = set(query_lower.split())
+                content_words = set(content_lower.split()) # 按照单词/汉字 把查询语句拆分
+                intersection = query_words.intersection(content_words) # 交集，两个集合共同拥有的元素。
+                if intersection:
+                    keyword_score = len(intersection) / len(query_words.union(content_words)) * 0.8
+
+            # 混合分数：向量检索 + 关键词匹配
+            if vector_score > 0:
+                base_relevance = vector_score * 0.7 + keyword_score * 0.3
+            else:
+                base_relevance = keyword_score
+            
+            # 时间衰减
+            time_decay = self._calculate_time_decay(memory.timestamp)
+            base_relevance *= time_decay
+            
+            # 重要性权重
+            importance_weight = 0.8 + (memory.importance * 0.4)
+            final_score = base_relevance * importance_weight
+            
+            if final_score > 0:
+                scored_memories.append((final_score, memory))
+
+        # 按分数排序并返回
+        scored_memories.sort(key=lambda x: x[0], reverse=True)
+        return [memory for _, memory in scored_memories[:limit]]
+
+
+
+
+
+
 
 
     def _calculate_priority(self, memory: MemoryItem) -> float:
@@ -96,7 +217,32 @@ class WorkingMemory(BaseMemory):
         # 检查token限制
         while self.current_tokens > self.max_tokens:
             self._remove_lowest_priority_memory()
-        
+
+    def _expire_old_memories(self):
+        """按TTL清理过期记忆，并同步更新堆与token计数"""
+        if not self.memories:
+            return
+        cutoff_time = datetime.now() - timedelta(minutes=self.max_age_minutes) # timedelta就是 C#中的 TimeSpan.FromMinutes(30)
+        # 过滤保留的记忆
+        kept: List[MemoryItem] = []
+        removed_token_sum = 0
+        for m in self.memories:
+            if m.timestamp >= cutoff_time: # cutoff_time是截断 截止的时间点，时间点之前的（超过max_age_minutes的记忆）删除，之内的保留
+                kept.append(m) # 保留的记忆
+            else:
+                removed_token_sum += len(m.content.split())
+        if len(kept) == len(self.memories):
+            return #记忆都没有过期，全部保留 不进行任何操作
+
+        # 覆盖记忆列表（把保留的记忆赋值给内存中维护的工作记忆memories容器对象）与token
+        self.memories = kept
+        self.current_tokens = max(0,self.current_tokens - removed_token_sum)
+        # 重建堆
+        self.memory_heap = []
+        for mem in self.memories:
+            priority = self._calculate_priority(mem)
+            heapq.heappush(self.memory_heap,(-priority,mem.timestamp,mem))
+
     def _remove_lowest_priority_memory(self):
         """删除优先级最低的记忆"""
         if not self.memories:
