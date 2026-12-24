@@ -46,6 +46,17 @@ class WorkingMemory(BaseMemory):
         # 使用优先级队列管理记忆
         self.memory_heap = []  # (priority, timestamp, memory_item)
 
+       
+        """
+         # 设计意图：
+         # 用 memories 保序存全量，
+         # 用 memory_heap 当优先级队列加速淘汰/取优先级最高者。
+        堆只是一直在维护却从未被使用，属于"预留但没接完"的代码；加上优先级含时间衰减，堆里的 key
+        会随时间过期变不准，原作者最终选择了线性扫描 _remove_lowest_priority_memory（容量默认
+        10，开销可忽略），堆就成了纯冗余。
+        """
+
+
     def add(self, memory_item: MemoryItem) -> str:
         """添加工作记忆"""
         # 过期清理
@@ -56,6 +67,22 @@ class WorkingMemory(BaseMemory):
         # 添加到堆中
         heapq.heappush(self.memory_heap, (-priority, memory_item.timestamp, memory_item))
         self.memories.append(memory_item)
+
+        """
+        为什么 heappush 的 翻转的 （-）负的priority：
+
+        heapq 是最小堆：heappop 弹出的是元组比较里最小的那个。
+        Python 没有内置最大堆（直到较新版本才有 max 系列API），
+        所以常用取负数的方式把最小堆"翻转"成最大堆。
+
+        举例：两条记忆优先级 0.9 和 0.3
+
+        - 直接存 priority：堆顶是 0.3（最小）→ 弹出最低优先级
+        - 存 -priority：-0.9 < -0.3，堆顶是 -0.9（对应原值 0.9）→ 弹出最高优先级
+
+        所以 (-priority, ...) 的意图是：让堆顶对应优先级最高的记忆，heappop 时优先拿到最重要（或最紧急要处理）的那条。
+
+        """
 
         # 更新token计数
         self.current_tokens += len(memory_item.content.split())
@@ -74,7 +101,7 @@ class WorkingMemory(BaseMemory):
             return []
 
         # 过滤已遗忘的记忆
-        active_memories = [m for m in self.memories if not m.metadata.gt("forgotten", False)]
+        active_memories = [m for m in self.memories if not m.metadata.get("forgotten", False)]
 
         # 按用户ID过滤（如果提供）
         filtered_memories = active_memories
@@ -137,6 +164,7 @@ class WorkingMemory(BaseMemory):
         # 第二阶段 综合评分、排序、筛选，最终返回最相关的记忆。 
         # 就是将多种因素结合起来，判断哪些记忆最值得返回
         # 一个简化版的 混合检索（Hybrid Search）+ 时间衰减 + 重要性加权。
+        # 下一步最值得研究的是：为什么现代 RAG 通常采用向量检索 + BM25 关键词检索 + Reranker 重排序，而不是简单地把几个分数加权？
 
         # 计算最终分数
         query_lower = query.lower()
@@ -162,9 +190,10 @@ class WorkingMemory(BaseMemory):
 
             # 混合分数：向量检索 + 关键词匹配
             if vector_score > 0:
+                # TF-IDF 向量相似度权重70%，关键词匹配权重30%
                 base_relevance = vector_score * 0.7 + keyword_score * 0.3
             else:
-                base_relevance = keyword_score
+                base_relevance = keyword_score # 直接使用关键词评分。
             
             # 时间衰减
             time_decay = self._calculate_time_decay(memory.timestamp)
@@ -175,18 +204,188 @@ class WorkingMemory(BaseMemory):
             final_score = base_relevance * importance_weight
             
             if final_score > 0:
-                scored_memories.append((final_score, memory))
+                scored_memories.append((final_score, memory)) # 保存最终评分
 
         # 按分数排序并返回
         scored_memories.sort(key=lambda x: x[0], reverse=True)
         return [memory for _, memory in scored_memories[:limit]]
 
+    def update(
+        self,
+        memory_id: str,
+        content: str = None,
+        importance: float = None,
+        metadata: Dict[str, Any] = None
+    ) -> bool:
+        """更新工作记忆"""
+        for memory in self.memories:
+            if memory.id == memory_id:
+                old_tokens = len(memory.content.split())
 
+                if content is not None:
+                    memory.content = content
+                    # 更新token计数
+                    new_tokens = len(content.split())
+                    self.current_tokens = self.current_tokens - old_tokens + new_tokens
 
+                if importance is not None:
+                    memory.importance = importance
 
+                if metadata is not None:
+                    memory.metadata.update(metadata)
 
+                # 重新计算优先级并更新
+                self._update_heap_priority(memory)
 
+                return True
+        return False
 
+    def remove(self, memory_id: str) -> bool:
+        """删除工作记忆"""
+        for i, memory in enumerate(self.memories):
+            if memory.id == memory_id:
+                # 从列表中删除
+                removed_memory = self.memories.pop(i)
+
+                # 从堆中删除 （标记删除）
+                self._mark_deleted_in_heap(memory_id)
+
+                # 更新token计数
+                self.current_tokens -= len(removed_memory.content.split())
+                self.current_tokens = max(0, self.current_tokens)
+
+                return True
+        return False
+
+    def has_memory(self, memory_id: str) -> bool:
+        """检查记忆是否存在"""
+        return any(memory.id == memory_id for memory in self.memories)
+
+    def clear(self):
+        """清空所有工作记忆"""
+        self.memories.clear()
+        self.memory_heap.clear()
+        self.current_tokens = 0
+
+    def get_stats(self) -> Dict[str, Any]:
+        """获取工作记忆统计信息"""
+        # 过期清理（惰性）
+        self._expire_old_memories()
+
+        # 工作记忆中的记忆都是活跃的（已遗忘的记忆会被直接删除）
+        active_memories = self.memories
+
+        return {
+            "count": len(active_memories), # 活跃记忆数量
+            "forgotten_count": 0, # 工作记忆中已遗忘的记忆会被直接删除
+            "total_count": len(self.memories), # 总记忆数量
+            "current_tokens": self.current_tokens,
+            "max_capacity": self.max_capacity,
+            "max_tokens": self.max_tokens,
+            "max_age_minutes": self.max_age_minutes,
+            "session_duration_minutes": (datetime.now() - self.session_start).total_seconds() / 60,
+            "avg_importance": sum(m.importance for m in active_memories) / len(active_memories) if active_memories else 0.0,
+            "capacity_usage": len(active_memories) / self.max_capacity if self.max_capacity > 0 else 0.0,
+            "token_usage": self.current_tokens / self.max_tokens if self.max_tokens > 0 else 0.0,
+            "memory_type": "working"
+        }
+
+    def get_recent(self, limit: int = 10) -> List[MemoryItem]:
+        """获取最近的记忆"""
+        sorted_memories = sorted(
+            self.memories,
+            key=lambda x: x.timestamp,
+            reverse=True # 按照时间倒序，最新排前面
+        )
+        return sorted_memories[:limit]
+        
+    def get_important(self, limit: int = 10) -> List[MemoryItem]:
+        """获取重要记忆"""
+        sorted_memories = sorted(
+            self.memories,
+            key=lambda x: x.importance,
+            reverse=True
+        )
+        return sorted_memories[:limit]
+
+    def get_all(self) -> List[MemoryItem]:
+        """获取所有记忆"""
+        return self.memories.copy()
+
+    def get_context_summary(self, max_length: int = 500) -> str:
+        """获取上下文摘要"""
+        if not self.memories:
+            return "No working memories available."
+
+        # 按重要性和时间排序
+        sorted_memories = sorted(
+            self.memories,
+            key=lambda m: (m.importance,m.timestamp),
+            reverse=True
+        )
+
+        summary_parts = []
+        current_length = 0
+
+        for memory in sorted_memories:
+            content = memory.content
+            if current_length + len(content) <= max_length:
+                summary_parts.append(content)
+                current_length += len(content)
+            else:
+                # 截断最后一个记忆
+                remaining = max_length - current_length
+                if remaining > 50: # # 至少保留50个字符
+                    summary_parts.append(content[:remaining] + "...")
+                # 意味着如果剩余空间不足或等于 50 个字符，就直接放弃当前这条记忆，不会截取。
+                break
+        return "Working Memory Context:\n" + "\n".join(summary_parts)
+
+    def forget(self, strategy: str = "importance_based", threshold: float = 0.1, max_age_days: int = 1) -> int:
+        """工作记忆遗忘机制"""
+        forgotten_count = 0
+        current_time = datetime.now()
+
+        to_remove = []
+
+        # 始终先执行TTL过期（分钟级）
+        curoff_ttl = current_time - timedelta(minutes=self.max_age_minutes)
+        for memory in self.memories:
+            if memory.timestamp < curoff_ttl:
+                to_remove.append(memory.id)
+
+        if strategy == "importance_based":
+            # 删除低重要性记忆
+            for memory in self.memories:
+                if memory.importance < threshold:
+                    to_remove.append(memory.id)
+
+        elif strategy == "time_based":
+            # 删除过期记忆（工作记忆通常以小时计算）
+            cutoff_time = current_time - timedelta(hours=max_age_days * 24)
+            for memory in self.memories:
+                if memory.timestamp < cutoff_time:
+                    to_remove.append(memory.id)
+
+        elif strategy == "capacity_based":
+            # 删除超出容量的记忆
+            if len(self.memories) > self.max_capacity:
+                # 按优先级排序，删除最低的
+                sorted_memories = sorted(
+                    self.memories,
+                    key=lambda m: self._calculate_priority(m)
+                    # 默认升序排列。
+                )
+                excess_count = len(self.memories) - self.max_capacity # 计算超出容量的数量
+                for memory in sorted_memories[0:excess_count]: #list[start:end] 不包含结束索引。
+                    to_remove.append(memory.id)
+        
+        # 执行删除
+        for memory_id in to_remove:
+            if self.remove(memory_id):
+                forgotten_count += 1
+        
+        return forgotten_count
 
     def _calculate_priority(self, memory: MemoryItem) -> float:
         """计算记忆优先级"""
@@ -263,5 +462,18 @@ class WorkingMemory(BaseMemory):
         if lowest_memory:
             self.remove(lowest_memory.id)
 
+    def _update_heap_priority(self, memory: MemoryItem):
+        """更新堆中记忆的优先级"""
+        # 简单实现: 重建堆
+        self.memory_heap = []
+        for mem in self.memories:
+            priority = self._calculate_priority(mem)
+            heapq.heappush(self.memory_heap, (-priority,mem.timestamp,mem))
+
+    def _mark_deleted_in_heap(self, memory_id: str):
+        """在堆中标记删除的记忆"""
+        # 由于heapq不支持直接删除，我们标记为已删除
+        # 在后续操作中会被清理
+        pass
 
 
