@@ -411,6 +411,7 @@ class WorkingMemory(BaseMemory):
         """强制执行容量限制"""
         # 检查记忆数量限制
         while len(self.memories) > self.max_capacity:
+            print("🧠 工作记忆容量装不下了(小脑萎缩啦)")
             self._remove_lowest_priority_memory() #清理低优先级的记忆
 
         # 检查token限制

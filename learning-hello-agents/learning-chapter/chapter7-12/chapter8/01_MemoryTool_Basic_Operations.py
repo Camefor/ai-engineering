@@ -138,6 +138,42 @@ def search_memory_demo(memory_tool):
     })
     print(result)
 
+def memory_summary_demo(memory_tool):
+    """记忆摘要演示 - 提供系统全貌"""
+    print("\n📋 记忆摘要演示")
+    print("-" * 30)
+
+    #获取记忆摘要
+    result = memory_tool.run({"action":"summary","limit":5})
+    print("记忆摘要:")
+    print(result)
+
+    # 获取统计信息
+    print("\n📊 统计信息:")
+    result = memory_tool.run({"action": "stats"})
+    print(result)
+
+def memory_management_demo(memory_tool):
+    """记忆管理演示 - 遗忘和整合"""
+    print("\n⚙️ 记忆管理演示")
+    print("-" * 30)
+
+    # 添加一个低重要性记忆用于遗忘测试
+    memory_tool.run({
+        "action":"add",
+        "content":"这是一个临时的测试记忆,重要性很低",
+        "memory_type":"working",
+        "importance":0.1
+    })
+
+    # 基于重要性的遗忘
+    result = memory_tool.run({
+        "action":"forget",
+        "strategy":"importance_based",
+        "threshold":0.2 #小于阈值的就遗忘: 0.1 < threshold 0.2
+    })
+    print(result)
+
 
 def main():
     """主函数"""
@@ -154,6 +190,12 @@ def main():
 
         # 3. 搜索记忆演示
         search_memory_demo(memory_tool)
+
+        # 4. 记忆摘要演示
+        memory_summary_demo(memory_tool)
+
+        # 5. 记忆管理演示
+        memory_management_demo(memory_tool)
         
     except Exception as e:
         print(f"\n❌ 演示过程中发生错误: {e}")
